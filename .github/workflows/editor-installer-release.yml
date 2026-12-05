@@ -226,6 +226,7 @@ jobs:
       - name: Combine Checksums & Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           APP_VERSION: ${{ needs.resolve-meta.outputs.version }}
           RELEASE_TAG: ${{ needs.resolve-meta.outputs.tag }}
         run: |
@@ -234,40 +235,47 @@ jobs:
           cat SHA256SUMS-windows.txt SHA256SUMS-fedora.txt > SHA256SUMS.txt
           rm -f SHA256SUMS-windows.txt SHA256SUMS-fedora.txt
 
-          WIN_EXE=$(ls GorgonEditor-Setup-*.exe | head -n 1)
-          FEDORA_RPM=$(ls gorgon-editor-*.rpm | head -n 1)
-          FEDORA_TAR=$(ls GorgonEditor-*-fedora-*.tar.gz | head -n 1)
+          export WIN_EXE=$(ls GorgonEditor-Setup-*.exe | head -n 1)
+          export FEDORA_RPM=$(ls gorgon-editor-*.rpm | head -n 1)
+          export FEDORA_TAR=$(ls GorgonEditor-*-fedora-*.tar.gz | head -n 1)
 
-          WIN_MB=$(awk -v b=$(stat -c%s "$WIN_EXE") 'BEGIN { printf "%.2f", b/1048576 }')
-          RPM_MB=$(awk -v b=$(stat -c%s "$FEDORA_RPM") 'BEGIN { printf "%.2f", b/1048576 }')
-          TAR_MB=$(awk -v b=$(stat -c%s "$FEDORA_TAR") 'BEGIN { printf "%.2f", b/1048576 }')
+          export WIN_MB=$(awk -v b=$(stat -c%s "$WIN_EXE") 'BEGIN { printf "%.2f", b/1048576 }')
+          export RPM_MB=$(awk -v b=$(stat -c%s "$FEDORA_RPM") 'BEGIN { printf "%.2f", b/1048576 }')
+          export TAR_MB=$(awk -v b=$(stat -c%s "$FEDORA_TAR") 'BEGIN { printf "%.2f", b/1048576 }')
 
-          cat > /tmp/release-notes.md <<EOF
+          python3 - <<'PY'
+          import os, textwrap
+          from pathlib import Path
+
+          sums = Path("SHA256SUMS.txt").read_text(encoding="utf-8").strip()
+          notes = textwrap.dedent(f"""\
           ### Windows (x64) — One-Click Installer
-          Download and run **${WIN_EXE}** (${WIN_MB} MB).
+          Download and run **{os.environ['WIN_EXE']}** ({os.environ['WIN_MB']} MB).
           - **No admin/UAC required** — installs per-user into `%LOCALAPPDATA%\Programs\Gorgon 2D Editor`
           - **Self-contained** — statically linked CRT + bundled `vulkan-1.dll`
           - **Includes:** `GorgonEditor.exe`, `GorgonPlayer.exe`, `DemoScene/`, Desktop & Start Menu shortcuts, TR & EN languages, uninstaller
 
           ### Fedora Linux (x86_64) — Native RPM & Portable Installer
-          **Option 1 — Native RPM** (**${FEDORA_RPM}**, ${RPM_MB} MB):
+          **Option 1 — Native RPM** (**{os.environ['FEDORA_RPM']}**, {os.environ['RPM_MB']} MB):
           ```bash
-          sudo dnf install ./${FEDORA_RPM}
+          sudo dnf install ./{os.environ['FEDORA_RPM']}
           ```
           - Auto-resolves Vulkan/FreeType/Audio runtime deps via `dnf`
           - Installs `gorgon-editor`, `gorgon-player`, `DemoScene/`, desktop launcher (TR & EN), icon, and `.gscene.json` MIME type
 
-          **Option 2 — Portable / No-Root** (**${FEDORA_TAR}**, ${TAR_MB} MB):
+          **Option 2 — Portable / No-Root** (**{os.environ['FEDORA_TAR']}**, {os.environ['TAR_MB']} MB):
           ```bash
-          tar -xzf ${FEDORA_TAR} && cd GorgonEditor-${APP_VERSION}-fedora-x86_64 && ./install-user.sh
+          tar -xzf {os.environ['FEDORA_TAR']} && cd GorgonEditor-{os.environ['APP_VERSION']}-fedora-x86_64 && ./install-user.sh
           ```
           - Installs per-user into `~/.local` without `sudo` (includes `uninstall-user.sh`)
 
           ### SHA256 Checksums
           ```
-          $(cat SHA256SUMS.txt)
+          __SUMS__
           ```
-          EOF
+          """).replace("__SUMS__", sums)
+          Path("/tmp/release-notes.md").write_text(notes, encoding="utf-8")
+          PY
 
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release upload "${RELEASE_TAG}" "$WIN_EXE" "$FEDORA_RPM" "$FEDORA_TAR" SHA256SUMS.txt --clobber
